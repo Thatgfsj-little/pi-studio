@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+Name=Pi Studio
+GenericName=Pi Configuration and Terminal Workspace
+GenericName[zh_CN]=Pi 配置与分屏终端
+Comment=Batch-launch Pi sessions and manage local Pi settings
+Comment[zh_CN]=批量启动 Pi 会话并管理本机 Pi 配置
+Exec=@EXEC@
+Icon=@ICON@
+Terminal=false
+Categories=Development;IDE;
+Keywords=Pi;Agent;MCP;Skill;TermGrid;批量启动;分屏;终端;
+StartupWMClass=io.pi.Studio
+X-Pi-Studio-Install=@MARKER@
+Actions=Four;Three;Nine;
+
+[Desktop Action Four]
+Name=启动 4 个 Pi · 2 × 2
+Exec=@EXEC@ --grid 2x2
+
+[Desktop Action Three]
+Name=启动 3 个 Pi · 1 × 3
+Exec=@EXEC@ --grid 1x3
+
+[Desktop Action Nine]
+Name=启动 9 个 Pi · 3 × 3
+Exec=@EXEC@ --grid 3x3
