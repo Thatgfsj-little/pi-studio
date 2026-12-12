@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+app=${XDG_DATA_HOME:-"$HOME/.local/share"}/pi-studio
+if [ ! -f "$app/.pi-studio-install-marker" ] || [ "$(cat "$app/.pi-studio-install-marker" 2>/dev/null || true)" != 'org.pi.Studio:user-install:v1' ]; then
+    printf 'Pi Studio 尚未安装；请先运行发行包中的 install.sh。\n' >&2
+    exit 1
+fi
+exec /usr/bin/python3 -B "$app/app.py" "$@"
