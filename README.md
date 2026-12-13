@@ -7,6 +7,7 @@ Linux 桌面应用，将 Pi 配置管理和可并行启动的终端分屏整合�
 ## 功能
 
 - 通过本地窗口管理 Pi 的模型、供应商、子代理、MCP、技能和常用配置。
+- 在自定义供应商配置中主动获取 API 模型列表，勾选后导入；模型上下文和最大输出支持 `128K`、`1.5M` 等单位格式。
 - 启动 1×1 至 4×4 独立 Pi 会话，或打开普通终端；可选工作目录与本组模型。
 - 每组独立窗口，支持单格放大、焦点切换、字体缩放、会话重启和复制粘贴。
 - 通过 Pi 命令行启动，不共享会话状态；工作目录下的文件仍由每个进程按当前 OS 用户权限访问。
@@ -45,6 +46,8 @@ sudo apt install python3 python3-gi python3-gi-cairo python3-yaml gir1.2-gtk-3.0
 
 应用默认管理 `~/.pi/agent`，编辑配置前会将旧版写入 `studio-backup/`。备份和源配置均可能含密钥，勿上传或附在问题报告里。
 
+「获取可用模型」仅支持 OpenAI 兼容、Anthropic Messages 和 Google Generative AI 协议。它读取供应商现有 API key、Pi 的非 OAuth `auth.json` API key 或本机环境变量；不会执行密钥/请求头命令，也不会把凭据传入 WebView。为保护密钥，远程明文 HTTP 地址会被拒绝（仅允许 loopback HTTP）；远程模型服务请使用 HTTPS。Pi 内置的 OAuth 或账户模型列表应直接在 Pi 的 `/model` 中管理。
+
 卸载：
 
 ```bash
@@ -75,6 +78,7 @@ pi-studio --grid 3x3 --shell
 
 ```bash
 python3 -B tests/window.py
+python3 -B tests/models.py
 python3 -B tests/grid.py
 python3 -B tests/agents.py
 ```

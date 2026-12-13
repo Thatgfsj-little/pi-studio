@@ -1,6 +1,10 @@
 'use strict';
 const $ = x => document.querySelector(x), main = $('main'), dialog = $('dialog');
 const send = data => window.webkit.messageHandlers.studio.postMessage(JSON.stringify(data));
+function cancelDialog(){
+ if(discovering){discovering=false;busy=false;send({action:'cancel_discovery'});}
+ dialog.close();
+}
 const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths = {
  grid:'M3 4h18v16H3z M7 9l3 3-3 3m6 0h4', play:'M6 4l13 8-13 8z',
@@ -33,16 +37,31 @@ const btn = (action, label, glyph='', cls='') => `<button type="button" data-act
 const mark = k => `<span class="mark ${Object.hasOwn(colors,k)?colors[k]:'violet'}">${icon(Object.hasOwn(nick,k)?k:Object.hasOwn(pages,k)?k:'agents',21)}</span>`;
 const model = key => state.models.find(m=>m.key===key);
 const display = key => model(key)?.name || key || '跟随主模型';
-const K = n => n>=1000 ? `${+(n/1000).toFixed(1)}K` : n;
-let state, page='home', editing, timer, busy=false;
+const K = n => n>=1000000 ? `${+(n/1000000).toFixed(1)}M` : n>=1000 ? `${+(n/1000).toFixed(1)}K` : n;
+let state, page='home', editing, timer, busy=false, discovering=false, discoveredModels=[], discoveryProvider='';
 function toast(text){ clearTimeout(timer); $('#toast').textContent=text; $('#toast').className='show'; timer=setTimeout(()=>$('#toast').className='',3500); }
-function receive({error,state:data,action,groups,directory,startPage}){
+function receive({error,state:data,action,groups,directory,startPage,provider,models}){
  busy=false;
+ if(action==='cancel_discovery'){
+  discovering=false;
+  if(data){state=data;render();}
+  if(groups)gridChanged(groups);
+  return;
+ }
+ if(action==='discovered') discovering=false;
  if($('#start-grid')) $('#start-grid').disabled=false;
  if(error){
-  if(dialog.open) $('#error').textContent=error;
+  discovering=false;
+  if(data) state=data;
+  if($('#error')) $('#error').textContent=error;
+  else if(dialog.open) $('#error').textContent=error;
   else if(!state) main.innerHTML=`<h2>配置读取失败</h2><p>${esc(error)}</p>${btn('reload','重试','reload')}`;
   else toast(error);
+  return;
+ }
+ if(action==='discovered'){
+  if(data) state=data;
+  renderDiscovery(provider,models||[]);
   return;
  }
  if(groups) gridChanged(groups);
@@ -53,7 +72,8 @@ function receive({error,state:data,action,groups,directory,startPage}){
  if(action==='launch'||action==='present') return;
  if(action==='load'){grid.directory=directory;page=startPage;}
  state=data; if(dialog.open) dialog.close(); render();
- if(action==='save') toast('已保存 · '+(editing.kind==='default'?'新启动的 Pi 将使用此设置':'在 Pi 中输入 /reload 加载变更'));
+ if(action==='import_models') toast('已导入所选模型 · 在 Pi 中输入 /reload 加载变更');
+ if(action==='save'||action==='save_discover') toast('已保存 · '+(editing.kind==='default'?'新启动的 Pi 将使用此设置':'在 Pi 中输入 /reload 加载变更'));
  if(action==='refresh') toast('已重新读取本机配置');
 }
 function nav(){
@@ -129,10 +149,11 @@ function edit(kind,i){
   }
  } else if(kind==='models'){
   if(!state.providers.length) return toast('请先创建一个供应商');
-  html=select('provider','供应商',state.providers.map(p=>p.name),x.provider,add?'':'disabled')+field('id','模型 ID',x.id,add?'required':'readonly')+field('name','显示名称',x.name,'')+group(field('context','上下文窗口',x.context??128000,'type="number" min="1" required'),field('tokens','最大输出',x.tokens??16384,'type="number" min="1" required'))+group(check('reasoning','支持推理',x.reasoning),check('image','支持图像输入',x.image));
+  html=select('provider','供应商',state.providers.map(p=>p.name),x.provider,add?'':'disabled')+field('id','模型 ID',x.id,add?'required':'readonly')+field('name','显示名称',x.name,'')+group(field('context','上下文窗口',x.contextText??x.context??128000,'inputmode="decimal" placeholder="例如 128K 或 1.5M" required'),field('tokens','最大输出',x.tokensText??x.tokens??16384,'inputmode="decimal" placeholder="例如 16K" required'))+group(check('reasoning','支持推理',x.reasoning),check('image','支持图像输入',x.image));
  } else if(kind==='providers'){
   const apis=[...state.apis];if(x.api&&!apis.includes(x.api)) apis.unshift(x.api);
-  html=id+field('url','接口地址',x.url,'placeholder="https://…/v1" required')+select('api','协议',apis,x.api)+field('key','API 密钥或 $环境变量', '',`type="password" autocomplete="new-password" placeholder="${x.hasKey?'已配置，留空保持不变':'建议使用 $环境变量'}"`)+note('只填写你信任的地址。更改接口后，已有认证信息将发送给新的服务端。');
+  const defaultAuth=x.authHeader??(x.name==='openai'||x.name==='openrouter'||(x.api?String(x.api).startsWith('openai-'):add));
+  html=id+field('url','接口地址',x.url,'placeholder="https://…/v1" required')+select('api','协议',apis,x.api)+field('key','API 密钥或 $环境变量', '',`type="password" autocomplete="new-password" placeholder="${x.hasKey?'已配置，留空保持不变':'建议使用 $环境变量'}"`)+check('authHeader','以 Authorization: Bearer 发送密钥',defaultAuth)+note('只填写你信任的地址。更改接口后，已有认证信息将发送给新的服务端。')+btn('discover-provider','获取可用模型','search','subtle');
  } else if(kind==='servers'){
   const exp=[...state.exposures];if(x.exposure&&!exp.includes(x.exposure)) exp.unshift(x.exposure);
   html=group(id,check('enabled','启用服务',x.enabled??false))+group(select('transport','连接方式',['stdio','HTTP'],x.http?'HTTP':'stdio',add?'':'disabled'),select('exposure','工具暴露方式',exp,x.exposure))+
@@ -164,12 +185,12 @@ function edit(kind,i){
   f.onchange=choices;
  }
  if(el.transport){const change=()=>{el.args.disabled=el.transport.value==='HTTP';el.args.parentElement.hidden=el.args.disabled;};el.transport.onchange=change;change();}
+ if(kind==='providers'&&add&&!x.api){el.api.onchange=()=>{el.authHeader.checked=el.api.value.startsWith('openai-');};}
  f.onsubmit=e=>{e.preventDefault();save(false);};
  dialog.showModal();
  f.querySelector('.fields input:not([readonly]):not([type=checkbox]),.fields select:not([disabled]),.fields textarea')?.focus({preventScroll:true});
 }
-function save(remove){
- if(busy) return;
+function formData(){
  const data={};
  for(const e of $('form').elements) if(e.name) data[e.name]=e.type==='checkbox'?e.checked:e.value;
  if(editing.kind==='agents'){
@@ -177,16 +198,58 @@ function save(remove){
   data.alternatives=new FormData($('form')).getAll('extra');
  }
  if(editing.kind==='servers') data.http=data.transport==='HTTP';
- busy=true;send({action:'save',...editing,data,delete:remove});
+ return data;
 }
+function save(remove){
+ if(busy) return;
+ busy=true;send({action:'save',...editing,data:formData(),delete:remove});
+}
+function renderDiscovery(provider,models){
+ discoveryProvider=provider;
+ const existing=new Set(state.models.filter(m=>m.provider===provider).map(m=>m.id));
+ discoveredModels=models;
+ const rows=models.map((m,i)=>{
+  const installed=existing.has(m.id);
+  return `<label class="model-option ${installed?'installed':''}"><input type="checkbox" name="importModel" value="${i}" ${installed?'disabled':''}><span class="model-meta"><b>${esc(m.name)}</b><code>${esc(m.id)}</code><small>${esc(K(m.context))} 上下文 · ${esc(K(m.tokens))} 最大输出${m.reasoning?' · 推理':''}${m.image?' · 图像':''}${installed?' · 已添加':''}</small></span></label>`;
+ }).join('');
+ editing={kind:'discovery'};
+ dialog.className='discovery';
+ dialog.innerHTML=`<form autocomplete="off"><div class="bar"><h3>获取可用模型 · ${esc(provider)}</h3>${btn('cancel','关闭','close','icon')}</div><div class="fields"><label>筛选模型<input id="model-query" placeholder="按名称或模型 ID 搜索"></label><div class="discovery-actions">${btn('select-visible','选择当前结果')}<span>显示 <b id="visible-models">${models.length}</b> 个</span>${btn('clear-models','清除选择')}</div><div class="model-options">${rows||'<p>服务端没有返回模型。</p>'}</div></div><div id="error" role="alert"></div><footer><span id="selected-count" class="info"></span><div class="grow"></div>${btn('cancel','取消')}<button class="primary" id="import-selected" type="button">导入所选模型</button></footer></form>`;
+ const filter=()=>{
+  const q=$('#model-query').value.trim().toLowerCase();let visible=0;
+  for(const row of document.querySelectorAll('.model-option')){
+   const show=row.textContent.toLowerCase().includes(q);row.hidden=!show;if(show)visible++;
+  }
+  const count=$('#visible-models');if(count)count.textContent=String(visible);
+ };
+ const count=()=>{$('#selected-count').textContent=`已选择 ${document.querySelectorAll('[name=importModel]:checked').length} 个模型`;};
+ $('#model-query').oninput=filter;
+ dialog.querySelectorAll('[name=importModel]').forEach(e=>e.onchange=count);
+ dialog.querySelector('[data-act="select-visible"]').onclick=()=>{dialog.querySelectorAll('.model-option:not([hidden]) [name=importModel]:not(:disabled)').forEach(e=>e.checked=true);count();};
+ dialog.querySelector('[data-act="clear-models"]').onclick=()=>{dialog.querySelectorAll('[name=importModel]:not(:disabled)').forEach(e=>e.checked=false);count();};
+ $('#import-selected').onclick=()=>{
+  const selected=[...dialog.querySelectorAll('[name=importModel]:checked')].map(e=>discoveredModels[Number(e.value)]);
+  if(!selected.length){$('#error').textContent='请至少选择一个尚未添加的模型。';return;}
+  if(selected.length>100){$('#error').textContent='每次最多导入 100 个模型，请减少选择数量。';return;}
+  busy=true;$('#import-selected').disabled=true;send({action:'import_models',provider:discoveryProvider,models:selected});
+ };
+ filter();count();if(!dialog.open)dialog.showModal();$('#model-query').focus();
+}
+dialog.addEventListener('cancel',e=>{e.preventDefault();cancelDialog();});
 document.addEventListener('click',e=>{
- const b=e.target.closest('[data-act]'); if(!b||busy) return;
+ const b=e.target.closest('[data-act]'); if(!b) return;
  const [action,k,i]=b.dataset.act.split(':');
+ if(busy&&action!=='cancel') return;
  if(action==='go'){page=k;render();}
  if(['launch','choose','present'].includes(action)) gridAction(action,k);
  if(action==='new'||action==='edit') edit(k,i===undefined?undefined:Number(i));
+ if(action==='discover-provider'){
+  const data=formData();
+  if(!data.name||!data.url||!data.api){$('#error').textContent='请填写供应商名称、接口地址和协议。';return;}
+  busy=true;discovering=true;send({action:'save_discover',...editing,data,delete:false});
+ }
  if(action==='memory'||action==='default') edit(action);
- if(action==='cancel') dialog.close();
+ if(action==='cancel') cancelDialog();
  if(action==='folder') send({action});
  if(action==='reload') send({action:'refresh'});
  if(action==='delete'){
@@ -196,6 +259,7 @@ document.addEventListener('click',e=>{
  else if(action==='confirm') save(true);
 });
 document.addEventListener('keydown',e=>{
+ if(busy&&(e.ctrlKey||e.metaKey)&&e.key==='s'&&dialog.open){e.preventDefault();return;}
  if((e.ctrlKey||e.metaKey)&&e.key==='s'&&dialog.open){e.preventDefault();$('form').requestSubmit();}
  if(!dialog.open&&e.ctrlKey&&e.key==='f') $('#query')?.focus();
 });
