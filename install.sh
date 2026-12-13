@@ -33,7 +33,7 @@ if [ "${1-}" = --uninstall ]; then
         for file in app.py config.py grid.js ui.js style.css workspace.py studio.svg COPYING LICENSE-STATUS.md README.md overview.png batch.png io.pi.Studio.desktop .installed-pi-extension .pi-studio-install-marker; do
             rm -f -- "$APP/$file"
         done
-        for file in tests/agents.py tests/window.py tests/grid.py extensions/studio-agents.ts bin/pi-studio; do
+        for file in tests/agents.py tests/window.py tests/models.py tests/grid.py extensions/studio-agents.ts bin/pi-studio; do
             if [ ! -L "$APP/${file%/*}" ]; then rm -f -- "$APP/$file"; fi
         done
         rmdir -- "$APP/tests" "$APP/extensions" "$APP/bin" "$APP" 2>/dev/null || true
@@ -86,7 +86,7 @@ desktop-file-validate "$TEMP/io.pi.Studio.desktop"
 mkdir -p -- "$APP/tests" "$APP/extensions" "$APP/bin" "$BIN_DIR" "$DATA/applications"
 printf '%s\n' "$MARKER" > "$APP/.pi-studio-install-marker"
 for file in app.py config.py grid.js ui.js style.css workspace.py studio.svg COPYING LICENSE-STATUS.md README.md overview.png batch.png; do install -m 0644 -- "$SOURCE/$file" "$APP/$file"; done
-for file in agents.py window.py grid.py; do [ ! -f "$SOURCE/tests/$file" ] || install -m 0644 -- "$SOURCE/tests/$file" "$APP/tests/$file"; done
+for file in agents.py window.py models.py grid.py; do [ ! -f "$SOURCE/tests/$file" ] || install -m 0644 -- "$SOURCE/tests/$file" "$APP/tests/$file"; done
 install -m 0644 -- "$SOURCE/extensions/studio-agents.ts" "$APP/extensions/studio-agents.ts"
 install -m 0755 -- "$SOURCE/bin/pi-studio" "$APP/bin/pi-studio"
 install -m 0755 -- "$SOURCE/bin/pi-studio" "$LAUNCHER"

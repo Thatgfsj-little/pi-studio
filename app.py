@@ -3,6 +3,7 @@ import os
 import re
 import sys
 from copy import deepcopy
+from threading import Event, Thread
 from pathlib import Path
 import gi
 gi.require_version('Gtk', '3.0')
@@ -12,6 +13,10 @@ from config import Store
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get('PI_CODING_AGENT_DIR') or Path.home()/'.pi/agent').expanduser()
+
+
+def javascript_json(value):
+    return json.dumps(value, ensure_ascii=False).replace('\u2028', '\\u2028').replace('\u2029', '\\u2029')
 
 
 def groups(app):
@@ -26,7 +31,7 @@ def group_info(app):
 def changed(app):
     for w in app.get_windows():
         if isinstance(w, Window):
-            w.view.evaluate_javascript('window.gridChanged?.(' + json.dumps(group_info(app)) + ')', -1)
+            w.view.evaluate_javascript('window.gridChanged?.(' + javascript_json(group_info(app)) + ')', -1)
 
 
 def launch(app, root, layout, directory, mode='pi', model=''):
@@ -55,6 +60,9 @@ class Window(Gtk.ApplicationWindow):
         self.directory = str(directory or Path.cwd())
         self.start_page = page
         self.model_keys = set()
+        self.discovery_id = 0
+        self.discovery_cancel = None
+        self.connect('destroy', self.cancel_discovery)
         manager = WebKit2.UserContentManager()
         manager.connect('script-message-received::studio', self.request)
         manager.register_script_message_handler('studio')
@@ -107,11 +115,56 @@ class Window(Gtk.ApplicationWindow):
             launch(app, self.store.root, data['layout'], data['directory'], data['mode'], model)
         return dict(action=action, groups=group_info(app))
 
+    def cancel_discovery(self, *_):
+        self.discovery_id += 1
+        if self.discovery_cancel is not None:
+            self.discovery_cancel.set()
+            self.discovery_cancel = None
+
+    def discover_async(self, provider):
+        if not isinstance(provider, str) or not re.fullmatch(r'[A-Za-z0-9._-]{1,128}', provider):
+            raise ValueError('供应商 ID 无效。')
+        self.cancel_discovery()
+        self.discovery_id += 1
+        request_id = self.discovery_id
+        cancel_event = Event()
+        self.discovery_cancel = cancel_event
+        root = self.store.root
+        state = self.store.load()
+
+        def worker():
+            try:
+                models = Store.discover(root, provider, cancel_event)
+                response = dict(action='discovered', provider=provider, models=models, state=state)
+            except (ValueError, OSError) as exc:
+                response = dict(error=str(exc), action='discovered', provider=provider, state=state)
+            except Exception:
+                response = dict(error='获取模型失败，请检查供应商配置和本机网络。', action='discovered',
+                                provider=provider, state=state)
+
+            def deliver():
+                if request_id != self.discovery_id:
+                    return False
+                self.discovery_cancel = None
+                self.view.evaluate_javascript('receive(' + javascript_json(response) + ')', -1)
+                return False
+
+            GLib.idle_add(deliver)
+
+        Thread(target=worker, name='pi-studio-model-discovery', daemon=True).start()
+
     def request(self, _, result):
         try:
             data = json.loads(result.get_js_value().to_string())
             if data['action'] == 'folder':
                 Gio.AppInfo.launch_default_for_uri(self.store.root.as_uri(), None)
+                return
+            if data['action'] == 'cancel_discovery':
+                self.cancel_discovery()
+                response = dict(action='cancel_discovery', state=self.store.load(),
+                                groups=group_info(self.get_application()), directory=self.directory,
+                                startPage=self.start_page)
+                self.view.evaluate_javascript('receive(' + javascript_json(response) + ')', -1)
                 return
             if data['action'] in ('launch', 'choose', 'present'):
                 response = self.grid_request(data)
@@ -119,7 +172,21 @@ class Window(Gtk.ApplicationWindow):
                 store = deepcopy(self.store)
                 if data['action'] == 'save':
                     store.save(data['kind'], data['data'], data['new'], data['delete'])
-                state = store.load()
+                    state = store.load()
+                elif data['action'] == 'save_discover':
+                    store.save(data['kind'], data['data'], data['new'], False)
+                    state = store.load()
+                    self.model_keys = {m['key'] for m in state['models']}
+                    self.store = store
+                    self.discover_async(data['data']['name'].strip())
+                    return
+                elif data['action'] == 'discover':
+                    self.discover_async(data['provider'])
+                    return
+                elif data['action'] == 'import_models':
+                    state = store.import_models(data['provider'], data['models'])
+                else:
+                    state = store.load()
                 self.model_keys = {m['key'] for m in state['models']}
                 response = dict(state=state, action=data['action'], groups=group_info(self.get_application()),
                                 directory=self.directory, startPage=self.start_page)
@@ -128,7 +195,7 @@ class Window(Gtk.ApplicationWindow):
             response = dict(error=str(exc))
         except Exception as exc:
             response = dict(error=f'配置格式异常（{type(exc).__name__}），请检查源文件。')
-        self.view.evaluate_javascript('receive(' + json.dumps(response) + ')', -1)
+        self.view.evaluate_javascript('receive(' + javascript_json(response) + ')', -1)
 
 
 def activate(app, page=None, directory=None, root=ROOT):
